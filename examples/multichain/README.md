@@ -138,8 +138,11 @@ The failure callback checks the existing RPC for Base mainnet before sending
 the selected pair, input amount and slippage to Bitpont. It never forwards
 the wallet, payment request, RPC URL or secret. Bitpont may earn fees.
 The first valid estimate can expire quickly. A null app fee means unknown.
-Gas and other costs may apply. The links open a new quote, so review the
-input, fees and recipient before funding your own Base wallet.
+The example compares the quoted minimum with the USDC shortfall locally.
+If the payer needs 20 USDC and holds 3, a minimum below 17 hides the review
+link even if the estimate is higher. The example keeps the first valid route.
+A link opens a fresh quote. Check the recipient, minimum, fees and gas again.
+Confirm the funds arrived before retrying payment separately.
 
 The preview cannot sign, submit a trade or retry payment. The existing
 test client itself **can spend real funds**. To test the preview alone after

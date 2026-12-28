@@ -73,14 +73,19 @@ export async function previewBaseFunding(
       if (typeof expires !== 'number' || !Number.isSafeInteger(expires) || expires <= Date.now() ||
           !positiveUnits(out) || !positiveUnits(min) || BigInt(min) > BigInt(out) ||
           typeof route.provider !== 'string' || !/^[a-z0-9_-]{1,48}$/i.test(route.provider)) continue;
+      const minimum = new BigNumber(min).shiftedBy(-6);
+      const minimumCoversShortfall = minimum.gte(required.minus(available));
       return {
         provider: route.provider,
         source: new BigNumber(amount).shiftedBy(bridge ? -6 : -18).toFixed() + (bridge ? ' Arbitrum USDC' : ' Base ETH'),
         estimatedUSDC: new BigNumber(out).shiftedBy(-6).toFixed(),
-        quotedMinimumUSDC: new BigNumber(min).shiftedBy(-6).toFixed(),
+        quotedMinimumUSDC: minimum.toFixed(),
+        minimumCoversShortfall,
         appFeeBps: typeof fee === 'number' && Number.isInteger(fee) && fee >= 0 && fee <= 10000 ? fee : null,
         expiresAt: new Date(expires).toISOString(),
-        review: origin + (bridge ? '/bridge/arbitrum/usdc/base/usdc/#bridgeTicket' : '/swap/base/eth/usdc/#swap-workspace')
+        review: minimumCoversShortfall
+          ? origin + (bridge ? '/bridge/arbitrum/usdc/base/usdc/#bridgeTicket' : '/swap/base/eth/usdc/#swap-workspace')
+          : undefined
       };
     }
   } catch {

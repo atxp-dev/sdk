@@ -53,7 +53,8 @@ test('swap uses only the explicit input, with no payment or wallet data', async 
   const preview = await previewBaseFunding(error, rpc, swapChoice, request);
   assert.equal(preview?.estimatedUSDC, '15.123456');
   assert.equal(preview?.appFeeBps, 0);
-  assert.equal(preview?.review, 'https://www.bitpont.com/swap/base/eth/usdc/#swap-workspace');
+  assert.equal(preview?.minimumCoversShortfall, false);
+  assert.equal(preview?.review, undefined);
   assert.deepEqual(calls.map(c => c.url), [rpc, 'https://www.bitpont.com/api/evm-swap/quote']);
   assert.deepEqual(JSON.parse(String(calls[1].options?.body)), {
     network: 'base', from: '0x' + 'e'.repeat(40), to: usdc.address, amount: swap.amount, slippageBps: 50
@@ -66,10 +67,35 @@ test('bridge preserves unknown fee and never returns transaction data', async ()
   const preview = await previewBaseFunding(error, rpc, bridgeChoice, request);
   assert.equal(preview?.quotedMinimumUSDC, '24.676');
   assert.equal(preview?.appFeeBps, null);
+  assert.equal(preview?.minimumCoversShortfall, true);
   assert.equal(preview?.review, 'https://www.bitpont.com/bridge/arbitrum/usdc/base/usdc/#bridgeTicket');
   assert.equal(calls[1].url, 'https://www.bitpont.com/api/bridge/quote');
   assert.deepEqual(Object.keys(JSON.parse(String(calls[1].options?.body))).sort(),
     ['amount', 'inputToken', 'outputToken', 'slippageBps']);
+});
+
+test('checks the first valid minimum even when the estimate and a later route cover the gap', async () => {
+  const below = { ...swap.routes[0], amountOut: '18000000', minOut: '16999999' };
+  const exact = { ...below, provider: 'second', minOut: '17000000' };
+  const first = fixture({ ...swap, routes: [below, exact] });
+  const result = await previewBaseFunding(error, rpc, swapChoice, first.request);
+  assert.equal(result?.provider, below.provider);
+  assert.equal(result?.minimumCoversShortfall, false);
+  assert.equal(result?.review, undefined);
+  assert.equal(first.calls.length, 2);
+
+  const covered = fixture({ ...swap, routes: [exact] });
+  const next = await previewBaseFunding(error, rpc, swapChoice, covered.request);
+  assert.equal(next?.minimumCoversShortfall, true);
+  assert.equal(next?.review, 'https://www.bitpont.com/swap/base/eth/usdc/#swap-workspace');
+});
+
+test('withholds the bridge link one micro-USDC below a fractional shortfall', async () => {
+  const fractional = new InsufficientFundsError('USDC', new BigNumber('27.676001'), new BigNumber(3), 'base');
+  const preview = await previewBaseFunding(fractional, rpc, bridgeChoice, fixture(bridge).request);
+  assert.equal(preview?.quotedMinimumUSDC, '24.676');
+  assert.equal(preview?.minimumCoversShortfall, false);
+  assert.equal(preview?.review, undefined);
 });
 
 test('rejects stale, mismatched and malformed estimates', async () => {

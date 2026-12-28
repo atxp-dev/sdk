@@ -37,7 +37,11 @@ async function testBasePayment() {
         const preview = await previewBaseFunding(error, baseRpc, process.env.BITPONT_BASE_PREVIEW);
         if (preview) {
           console.log('Optional estimate for funding your own Base wallet. Bitpont may earn fees.', preview);
-          console.log('Re-enter the source amount and check the recipient, gas and final quote. Retry payment separately.');
+          if (preview.minimumCoversShortfall) {
+            console.log('Recheck the minimum, recipient and fees. Confirm the new balance before retrying payment separately.');
+          } else {
+            console.log('The quoted minimum falls short. Choose a different input or cancel. No payment was retried.');
+          }
         }
       },
       logger: new ConsoleLogger({level: LogLevel.INFO})
