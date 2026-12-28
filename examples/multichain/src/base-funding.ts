@@ -1,0 +1,90 @@
+import { BigNumber } from 'bignumber.js';
+
+const usdc = { chainId: 'evm:8453', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' };
+const arbitrum = { chainId: 'evm:42161', address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' };
+const native = '0x0000000000000000000000000000000000000000';
+const origin = 'https://www.bitpont.com';
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function token(value: unknown, expected: typeof usdc, decimals = 6) {
+  return record(value) && value.chainId === expected.chainId &&
+    value.address === expected.address && value.decimals === decimals;
+}
+
+function positiveUnits(value: unknown): value is string {
+  return typeof value === 'string' && /^[1-9]\d{0,77}$/.test(value);
+}
+
+// A manually chosen source amount, never the invoice, balance, or wallet address.
+// Called only for a Base payment failure. A preview must not mask that failure.
+export async function previewBaseFunding(
+  error: unknown, rpc: string, choice?: string, request: typeof fetch = fetch
+) {
+  try {
+    if (!choice || !record(error) || error.code !== 'INSUFFICIENT_FUNDS' ||
+        error.network !== 'base' || error.currency !== 'USDC') return;
+    const { required, available } = error;
+    if (!BigNumber.isBigNumber(required) || !BigNumber.isBigNumber(available) ||
+        !required.isFinite() || !available.isFinite() || available.lt(0) || !required.gt(available)) return;
+
+    const match = /^(base-eth|arbitrum-usdc):([1-9]\d{0,77})$/.exec(choice);
+    if (!match || BigInt(match[2]) >= 2n ** 256n) return;
+    const bridge = match[1] === 'arbitrum-usdc';
+    const amount = match[2];
+    const signal = AbortSignal.timeout(6000);
+    async function post(url: string, body: object): Promise<unknown> {
+      const response = await request(url, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body), signal, redirect: 'error', credentials: 'omit'
+      });
+      return response.ok ? response.json() : undefined;
+    }
+
+    const chain = await post(rpc, { jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] });
+    if (!record(chain) || chain.result !== '0x2105' || chain.error) return;
+
+    const quote = bridge
+      ? await post(origin + '/api/bridge/quote', {
+          inputToken: arbitrum, outputToken: usdc, amount, slippageBps: 50
+        })
+      : await post(origin + '/api/evm-swap/quote', {
+          network: 'base', from: '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+          to: usdc.address, amount, slippageBps: 50
+        });
+
+    if (!record(quote) || !Array.isArray(quote.routes)) return;
+    const pair = bridge ? quote.request : quote;
+    if (!record(pair) || pair.amount !== amount || pair.slippageBps !== 50) return;
+    if (bridge) {
+      if (!token(pair.inputToken, arbitrum) || !token(pair.outputToken, usdc)) return;
+    } else if (pair.network !== 'base' || !token(pair.to, usdc) ||
+        !token(pair.from, { chainId: usdc.chainId, address: native }, 18)) return;
+
+    // Preserve provider order. Do not treat the first estimate as a firm order.
+    for (const route of quote.routes) {
+      if (!record(route)) continue;
+      const expires = bridge ? route.expiresAt : quote.expiresAt;
+      const out = bridge ? route.outAmount : route.amountOut;
+      const min = bridge ? route.minOutAmount : route.minOut;
+      const fee = bridge ? route.appFeeBps : route.feeBps;
+      if (typeof expires !== 'number' || !Number.isSafeInteger(expires) || expires <= Date.now() ||
+          !positiveUnits(out) || !positiveUnits(min) || BigInt(min) > BigInt(out) ||
+          typeof route.provider !== 'string' || !/^[a-z0-9_-]{1,48}$/i.test(route.provider)) continue;
+      return {
+        provider: route.provider,
+        source: new BigNumber(amount).shiftedBy(bridge ? -6 : -18).toFixed() + (bridge ? ' Arbitrum USDC' : ' Base ETH'),
+        estimatedUSDC: new BigNumber(out).shiftedBy(-6).toFixed(),
+        quotedMinimumUSDC: new BigNumber(min).shiftedBy(-6).toFixed(),
+        appFeeBps: typeof fee === 'number' && Number.isInteger(fee) && fee >= 0 && fee <= 10000 ? fee : null,
+        expiresAt: new Date(expires).toISOString(),
+        review: origin + (bridge ? '/bridge/arbitrum/usdc/base/usdc/#bridgeTicket' : '/swap/base/eth/usdc/#swap-workspace')
+      };
+    }
+  } catch {
+    // Network and parsing errors are optional preview failures.
+    return;
+  }
+}

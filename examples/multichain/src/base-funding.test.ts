@@ -1,0 +1,89 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { InsufficientFundsError } from '@atxp/client';
+import { BigNumber } from 'bignumber.js';
+import { previewBaseFunding } from './base-funding.js';
+
+const error = new InsufficientFundsError('USDC', new BigNumber(20), new BigNumber(3), 'base');
+const rpc = 'https://rpc.example.org';
+const usdc = { chainId: 'evm:8453', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6 };
+const from = { chainId: 'evm:8453', address: '0x' + '0'.repeat(40), decimals: 18 };
+const input = { chainId: 'evm:42161', address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', decimals: 6 };
+const swapChoice = 'base-eth:10000000000000000';
+const bridgeChoice = 'arbitrum-usdc:25000000';
+const swap = {
+  network: 'base', from, to: usdc, amount: '10000000000000000', slippageBps: 50,
+  expiresAt: Date.now() + 60000,
+  routes: [{ provider: 'oneinch', amountOut: '15123456', minOut: '15000000', feeBps: 0 }]
+};
+const bridge = {
+  request: { inputToken: input, outputToken: usdc, amount: '25000000', slippageBps: 50 },
+  routes: [{ provider: 'relay', outAmount: '24800000', minOutAmount: '24676000', expiresAt: Date.now() + 60000 }]
+};
+
+function fixture(body: unknown, chain = '0x2105') {
+  const calls: { url: string; options?: RequestInit }[] = [];
+  const request: typeof fetch = async (url, options) => {
+    calls.push({ url: String(url), options });
+    return Response.json(url === rpc ? { result: chain } : body);
+  };
+  return { request, calls };
+}
+
+test('no opt-in, no verified shortfall or wrong network makes no request', async () => {
+  const { request, calls } = fixture(swap);
+  for (const choice of [undefined, '', 'base-eth:0', 'base-eth:1e2', 'invalid:10', 'base-eth:' + '9'.repeat(78)]) {
+    assert.equal(await previewBaseFunding(error, rpc, choice, request), undefined);
+  }
+  for (const e of [new Error(), { ...error, network: 'polygon' }, { ...error, currency: 'ETH' },
+    { ...error, available: undefined }, { ...error, available: error.required }, { ...error, available: new BigNumber(-1) }]) {
+    assert.equal(await previewBaseFunding(e, rpc, swapChoice, request), undefined);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('wrong RPC network stops before contacting a provider', async () => {
+  const { request, calls } = fixture(swap, '0x14a34');
+  assert.equal(await previewBaseFunding(error, rpc, swapChoice, request), undefined);
+  assert.deepEqual(calls.map(c => c.url), [rpc]);
+});
+
+test('swap uses only the explicit input, with no payment or wallet data', async () => {
+  const { request, calls } = fixture(swap);
+  const preview = await previewBaseFunding(error, rpc, swapChoice, request);
+  assert.equal(preview?.estimatedUSDC, '15.123456');
+  assert.equal(preview?.appFeeBps, 0);
+  assert.equal(preview?.review, 'https://www.bitpont.com/swap/base/eth/usdc/#swap-workspace');
+  assert.deepEqual(calls.map(c => c.url), [rpc, 'https://www.bitpont.com/api/evm-swap/quote']);
+  assert.deepEqual(JSON.parse(String(calls[1].options?.body)), {
+    network: 'base', from: '0x' + 'e'.repeat(40), to: usdc.address, amount: swap.amount, slippageBps: 50
+  });
+  assert.equal(calls[1].options?.redirect, 'error');
+});
+
+test('bridge preserves unknown fee and never returns transaction data', async () => {
+  const { request, calls } = fixture(bridge);
+  const preview = await previewBaseFunding(error, rpc, bridgeChoice, request);
+  assert.equal(preview?.quotedMinimumUSDC, '24.676');
+  assert.equal(preview?.appFeeBps, null);
+  assert.equal(preview?.review, 'https://www.bitpont.com/bridge/arbitrum/usdc/base/usdc/#bridgeTicket');
+  assert.equal(calls[1].url, 'https://www.bitpont.com/api/bridge/quote');
+  assert.deepEqual(Object.keys(JSON.parse(String(calls[1].options?.body))).sort(),
+    ['amount', 'inputToken', 'outputToken', 'slippageBps']);
+});
+
+test('rejects stale, mismatched and malformed estimates', async () => {
+  for (const body of [null, {}, { ...swap, expiresAt: 0 }, { ...swap, to: input },
+    { ...swap, from: usdc }, { ...swap, amount: '1' }, { ...swap, routes: [] },
+    { ...swap, routes: [{ ...swap.routes[0], minOut: '99999999' }] },
+    { ...swap, routes: [{ ...swap.routes[0], provider: 'https://example.org' }] }]) {
+    assert.equal(await previewBaseFunding(error, rpc, swapChoice, fixture(body).request), undefined);
+  }
+  const bad = { ...bridge, request: { ...bridge.request, outputToken: input } };
+  assert.equal(await previewBaseFunding(error, rpc, bridgeChoice, fixture(bad).request), undefined);
+});
+
+test('timeouts and HTTP failures cannot replace the original payment error', async () => {
+  assert.equal(await previewBaseFunding(error, rpc, swapChoice, async () => { throw new Error('timeout'); }), undefined);
+  assert.equal(await previewBaseFunding(error, rpc, swapChoice, async () => new Response(null, { status: 429 })), undefined);
+});

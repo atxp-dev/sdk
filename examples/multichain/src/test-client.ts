@@ -7,6 +7,7 @@ import { ConsoleLogger, LogLevel } from '@atxp/common';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { previewBaseFunding } from './base-funding.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config();
@@ -32,6 +33,13 @@ async function testBasePayment() {
       account,
       allowedAuthorizationServers: ['http://localhost:3010', 'https://auth.atxp.ai'],
       allowHttp: true,
+      onPaymentFailure: async ({ error }) => {
+        const preview = await previewBaseFunding(error, baseRpc, process.env.BITPONT_BASE_PREVIEW);
+        if (preview) {
+          console.log('Optional estimate for funding your own Base wallet. Bitpont may earn fees.', preview);
+          console.log('Re-enter the source amount and check the recipient, gas and final quote. Retry payment separately.');
+        }
+      },
       logger: new ConsoleLogger({level: LogLevel.INFO})
     });
 

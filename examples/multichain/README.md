@@ -123,6 +123,29 @@ The test will automatically detect and use your Polygon configuration if present
 - Verify the chain ID is 137
 - Check that USDC transfers use the correct contract address
 
+## Optional Base funding preview
+
+The Base example can show a read-only Bitpont quote when the payer's confirmed USDC
+balance is below the requested payment. Leave `BITPONT_BASE_PREVIEW` unset to make
+no additional requests. Choose one source and an independent amount in base units.
+
+| Example setting | Input |
+| --- | --- |
+| `BITPONT_BASE_PREVIEW=base-eth:20000000000000000` | Swap 0.02 ETH on Base |
+| `BITPONT_BASE_PREVIEW=arbitrum-usdc:100000000` | Bridge 100 USDC from Arbitrum One |
+
+The failure callback checks the existing RPC for Base mainnet before sending
+the selected pair, input amount and slippage to Bitpont. It never forwards
+the wallet, payment request, RPC URL or secret. Bitpont may earn fees.
+The first valid estimate can expire quickly. A null app fee means unknown.
+Gas and other costs may apply. The links open a new quote, so review the
+input, fees and recipient before funding your own Base wallet.
+
+The preview cannot sign, submit a trade or retry payment. The existing
+test client itself **can spend real funds**. To test the preview alone after
+building the workspace and installing example dependencies, run
+`node --import tsx --test src/base-funding.test.ts` here. It uses mock responses.
+
 ## Troubleshooting
 
 - **"Insufficient funds"**: Ensure your wallets have USDC on the respective chains
