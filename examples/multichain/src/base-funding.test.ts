@@ -25,7 +25,7 @@ function fixture(body: unknown, chain = '0x2105') {
   const calls: { url: string; options?: RequestInit }[] = [];
   const request: typeof fetch = async (url, options) => {
     calls.push({ url: String(url), options });
-    return Response.json(url === rpc ? { result: chain } : body);
+    return Response.json(url === rpc ? { jsonrpc: '2.0', id: 1, result: chain } : body);
   };
   return { request, calls };
 }
@@ -46,6 +46,19 @@ test('wrong RPC network stops before contacting a provider', async () => {
   const { request, calls } = fixture(swap, '0x14a34');
   assert.equal(await previewBaseFunding(error, rpc, swapChoice, request), undefined);
   assert.deepEqual(calls.map(c => c.url), [rpc]);
+});
+
+test('an unrelated or malformed RPC response never triggers a quote', async () => {
+  const valid = { jsonrpc: '2.0', id: 1, result: '0x2105' };
+  for (const body of [{ ...valid, id: 2 }, { ...valid, jsonrpc: '1.0' }, { ...valid, error: null }]) {
+    const calls: string[] = [];
+    const preview = await previewBaseFunding(error, rpc, swapChoice, async url => {
+      calls.push(String(url));
+      return Response.json(body);
+    });
+    assert.equal(preview, undefined);
+    assert.deepEqual(calls, [rpc]);
+  }
 });
 
 test('swap uses only the explicit input, with no payment or wallet data', async () => {
@@ -107,6 +120,28 @@ test('rejects stale, mismatched and malformed estimates', async () => {
   }
   const bad = { ...bridge, request: { ...bridge.request, outputToken: input } };
   assert.equal(await previewBaseFunding(error, rpc, bridgeChoice, fixture(bad).request), undefined);
+});
+
+test('the first valid route respects both deadlines and uint256 limits', async () => {
+  const expired = Date.now() - 1;
+  const earlier = Date.now() + 15000;
+  const oversized = (2n ** 256n).toString();
+  const valid = { ...swap.routes[0], expiresAt: earlier, provider: 'valid' };
+  const routes = [
+    { ...swap.routes[0], expiresAt: expired },
+    { ...swap.routes[0], expiresAt: Number.MAX_SAFE_INTEGER },
+    { ...swap.routes[0], amountOut: oversized, minOut: oversized },
+    valid
+  ];
+  const preview = await previewBaseFunding(error, rpc, swapChoice, fixture({ ...swap, routes }).request);
+  assert.equal(preview?.provider, 'valid');
+  assert.equal(preview?.expiresAt, new Date(earlier).toISOString());
+
+  const stale = fixture({ ...bridge, expiresAt: expired });
+  assert.equal(await previewBaseFunding(error, rpc, bridgeChoice, stale.request), undefined);
+  const fresh = fixture({ ...bridge, expiresAt: earlier });
+  const result = await previewBaseFunding(error, rpc, bridgeChoice, fresh.request);
+  assert.equal(result?.expiresAt, new Date(earlier).toISOString());
 });
 
 test('timeouts and HTTP failures cannot replace the original payment error', async () => {

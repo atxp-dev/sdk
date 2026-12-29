@@ -15,7 +15,12 @@ function token(value: unknown, expected: typeof usdc, decimals = 6) {
 }
 
 function positiveUnits(value: unknown): value is string {
-  return typeof value === 'string' && /^[1-9]\d{0,77}$/.test(value);
+  return typeof value === 'string' && /^[1-9]\d{0,77}$/.test(value) && BigInt(value) < 2n ** 256n;
+}
+
+function validDeadline(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) &&
+    value > Date.now() && Number.isFinite(new Date(value).getTime());
 }
 
 // A manually chosen source amount, never the invoice, balance, or wallet address.
@@ -31,7 +36,7 @@ export async function previewBaseFunding(
         !required.isFinite() || !available.isFinite() || available.lt(0) || !required.gt(available)) return;
 
     const match = /^(base-eth|arbitrum-usdc):([1-9]\d{0,77})$/.exec(choice);
-    if (!match || BigInt(match[2]) >= 2n ** 256n) return;
+    if (!match || !positiveUnits(match[2])) return;
     const bridge = match[1] === 'arbitrum-usdc';
     const amount = match[2];
     const signal = AbortSignal.timeout(6000);
@@ -44,7 +49,7 @@ export async function previewBaseFunding(
     }
 
     const chain = await post(rpc, { jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] });
-    if (!record(chain) || chain.result !== '0x2105' || chain.error) return;
+    if (!record(chain) || chain.jsonrpc !== '2.0' || chain.id !== 1 || chain.result !== '0x2105' || 'error' in chain) return;
 
     const quote = bridge
       ? await post(origin + '/api/bridge/quote', {
@@ -66,12 +71,15 @@ export async function previewBaseFunding(
     // Preserve provider order. Do not treat the first estimate as a firm order.
     for (const route of quote.routes) {
       if (!record(route)) continue;
-      const expires = bridge ? route.expiresAt : quote.expiresAt;
+      // Honor the earliest deadline. A route cannot outlive its enclosing quote.
+      const primary = bridge ? route.expiresAt : quote.expiresAt;
+      const secondary = bridge ? quote.expiresAt : route.expiresAt;
+      if (!validDeadline(primary) || (secondary !== undefined && !validDeadline(secondary))) continue;
+      const expires = secondary === undefined ? primary : Math.min(primary, secondary);
       const out = bridge ? route.outAmount : route.amountOut;
       const min = bridge ? route.minOutAmount : route.minOut;
       const fee = bridge ? route.appFeeBps : route.feeBps;
-      if (typeof expires !== 'number' || !Number.isSafeInteger(expires) || expires <= Date.now() ||
-          !positiveUnits(out) || !positiveUnits(min) || BigInt(min) > BigInt(out) ||
+      if (!positiveUnits(out) || !positiveUnits(min) || BigInt(min) > BigInt(out) ||
           typeof route.provider !== 'string' || !/^[a-z0-9_-]{1,48}$/i.test(route.provider)) continue;
       const minimum = new BigNumber(min).shiftedBy(-6);
       const minimumCoversShortfall = minimum.gte(required.minus(available));
