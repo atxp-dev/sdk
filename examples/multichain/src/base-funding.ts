@@ -71,11 +71,11 @@ export async function previewBaseFunding(
     // Preserve provider order. Do not treat the first estimate as a firm order.
     for (const route of quote.routes) {
       if (!record(route)) continue;
-      // Some providers can only estimate. A minimum alone cannot qualify those routes for funding.
-      // The hosted bridge handoff can still use a quote-only route when Bitpont's
-      // application fee is explicitly positive. Zero or missing fees do not qualify it.
-      const feeBearingHostedRoute = typeof route.appFeeBps === 'number' &&
-        Number.isInteger(route.appFeeBps) && route.appFeeBps > 0 && route.appFeeBps <= 10000;
+      // Only a hosted bridge quote with an explicit false flag and a positive
+      // app fee can be reviewed without direct execution. Skip estimate-only routes.
+      const feeBearingHostedRoute = bridge && route.executable === false &&
+        typeof route.appFeeBps === 'number' && Number.isInteger(route.appFeeBps) &&
+        route.appFeeBps > 0 && route.appFeeBps <= 10000;
       if (('estimateOnly' in route && route.estimateOnly !== false) ||
           ('executable' in route && route.executable !== true && !feeBearingHostedRoute)) continue;
       // Honor the earliest deadline. A route cannot outlive its enclosing quote.
