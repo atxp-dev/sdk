@@ -104,6 +104,23 @@ test('estimate-only and unavailable routes cannot supply a funding link or hide 
   assert.equal(await previewBaseFunding(error, rpc, swapChoice, blocked.request), undefined);
 });
 
+test('a quote-only bridge can qualify only with an explicit positive Bitpont fee', async () => {
+  const feeBearing = fixture({
+    ...bridge,
+    routes: [{ ...bridge.routes[0], provider: 'debridge', executable: false, appFeeBps: 40 }]
+  });
+  const preview = await previewBaseFunding(error, rpc, bridgeChoice, feeBearing.request);
+  assert.equal(preview?.provider, 'debridge');
+  assert.equal(preview?.appFeeBps, 40);
+  assert.equal(preview?.review, 'https://www.bitpont.com/bridge/arbitrum/usdc/base/usdc/#bridgeTicket');
+
+  const zeroFee = fixture({
+    ...bridge,
+    routes: [{ ...bridge.routes[0], provider: 'zero-fee', executable: false, appFeeBps: 0 }]
+  });
+  assert.equal(await previewBaseFunding(error, rpc, bridgeChoice, zeroFee.request), undefined);
+});
+
 test('checks the first valid minimum even when the estimate and a later route cover the gap', async () => {
   const below = { ...swap.routes[0], amountOut: '18000000', minOut: '16999999' };
   const exact = { ...below, provider: 'second', minOut: '17000000' };
