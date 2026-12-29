@@ -121,6 +121,32 @@ test('a quote-only bridge can qualify only with an explicit positive Bitpont fee
   assert.equal(await previewBaseFunding(error, rpc, bridgeChoice, zeroFee.request), undefined);
 });
 
+test('a bridge fee field cannot enable an unavailable Base swap', async () => {
+  const available = { ...swap.routes[0], amountOut: '18000000', minOut: '17000000', executable: true };
+  const skipped = { ...available, provider: 'unavailable', executable: false, appFeeBps: 40 };
+  const blocked = fixture({ ...swap, routes: [skipped] });
+  assert.equal(await previewBaseFunding(error, rpc, swapChoice, blocked.request), undefined);
+
+  const fallback = fixture({ ...swap, routes: [skipped, available] });
+  const preview = await previewBaseFunding(error, rpc, swapChoice, fallback.request);
+  assert.equal(preview?.provider, available.provider);
+  assert.equal(preview?.review, 'https://www.bitpont.com/swap/base/eth/usdc/#swap-workspace');
+  assert.equal(fallback.calls.length, 2);
+});
+
+test('a positive bridge fee cannot override malformed flags or an estimate-only route', async () => {
+  const first = { ...bridge.routes[0], appFeeBps: 40 };
+  const available = { ...first, provider: 'available', executable: true };
+  for (const flags of [{ executable: 'false' }, { executable: null }, { executable: 0 },
+    { executable: false, estimateOnly: true }]) {
+    const skipped = { ...first, ...flags };
+    const fallback = fixture({ ...bridge, routes: [skipped, available] });
+    const preview = await previewBaseFunding(error, rpc, bridgeChoice, fallback.request);
+    assert.equal(preview?.provider, available.provider);
+    assert.equal(fallback.calls.length, 2);
+  }
+});
+
 test('checks the first valid minimum even when the estimate and a later route cover the gap', async () => {
   const below = { ...swap.routes[0], amountOut: '18000000', minOut: '16999999' };
   const exact = { ...below, provider: 'second', minOut: '17000000' };
