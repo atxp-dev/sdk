@@ -79,6 +79,7 @@ test('bridge preserves unknown fee and never returns transaction data', async ()
   const { request, calls } = fixture(bridge);
   const preview = await previewBaseFunding(error, rpc, bridgeChoice, request);
   assert.equal(preview?.quotedMinimumUSDC, '24.676');
+  assert.equal(preview?.readiness, 'unconfirmed');
   assert.equal(preview?.appFeeBps, null);
   assert.equal(preview?.minimumCoversShortfall, true);
   assert.equal(preview?.review, 'https://www.bitpont.com/bridge/arbitrum/usdc/base/usdc/#bridgeTicket');
@@ -111,6 +112,7 @@ test('a quote-only bridge can qualify only with an explicit positive Bitpont fee
   });
   const preview = await previewBaseFunding(error, rpc, bridgeChoice, feeBearing.request);
   assert.equal(preview?.provider, 'debridge');
+  assert.equal(preview?.readiness, 'indicative');
   assert.equal(preview?.appFeeBps, 40);
   assert.equal(preview?.review, 'https://www.bitpont.com/bridge/arbitrum/usdc/base/usdc/#bridgeTicket');
 
@@ -119,6 +121,45 @@ test('a quote-only bridge can qualify only with an explicit positive Bitpont fee
     routes: [{ ...bridge.routes[0], provider: 'zero-fee', executable: false, appFeeBps: 0 }]
   });
   assert.equal(await previewBaseFunding(error, rpc, bridgeChoice, zeroFee.request), undefined);
+});
+
+test('executable routes take priority without ranking by app fee or reordering providers', async () => {
+  const first = bridge.routes[0];
+  const indicative = { ...first, provider: 'debridge', executable: false, appFeeBps: 40 };
+  const unknown = { ...first, provider: 'unknown' };
+  const ready = { ...first, provider: 'ready', executable: true };
+  const later = { ...ready, provider: 'later', appFeeBps: 40 };
+  for (const appFeeBps of [0, undefined]) {
+    const routes = [indicative, unknown, { ...ready, appFeeBps }, later];
+    const { request, calls } = fixture({ ...bridge, routes });
+    const preview = await previewBaseFunding(error, rpc, bridgeChoice, request);
+    assert.equal(preview?.provider, ready.provider);
+    assert.equal(preview?.appFeeBps, appFeeBps ?? null);
+    assert.equal(preview?.readiness, 'reported-executable');
+    assert.equal(calls.length, 2);
+  }
+  const fallback = fixture({ ...bridge, routes: [indicative, unknown, first] });
+  const preview = await previewBaseFunding(error, rpc, bridgeChoice, fallback.request);
+  assert.equal(preview?.provider, unknown.provider);
+  assert.equal(preview?.readiness, 'unconfirmed');
+});
+
+test('an unavailable route stays hidden regardless of its fee or execution flag', async () => {
+  const unavailable = fixture({ ...bridge, available: false });
+  assert.equal(await previewBaseFunding(error, rpc, bridgeChoice, unavailable.request), undefined);
+  for (const executable of [true, false, undefined]) {
+    const route = { ...bridge.routes[0], executable, appFeeBps: 40, available: false };
+    const { request } = fixture({ ...bridge, routes: [route] });
+    assert.equal(await previewBaseFunding(error, rpc, bridgeChoice, request), undefined);
+  }
+});
+
+test('a route cannot override an estimate-only or disabled quote', async () => {
+  const routes = [{ ...bridge.routes[0], executable: true, appFeeBps: 40 }];
+  for (const flags of [{ estimateOnly: true }, { executable: false }, { executable: 'true' }]) {
+    const { request } = fixture({ ...bridge, routes, ...flags });
+    assert.equal(await previewBaseFunding(error, rpc, bridgeChoice, request), undefined);
+  }
 });
 
 test('a bridge fee field cannot enable an unavailable Base swap', async () => {

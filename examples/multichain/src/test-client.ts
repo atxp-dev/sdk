@@ -33,12 +33,17 @@ async function testBasePayment() {
       account,
       allowedAuthorizationServers: ['http://localhost:3010', 'https://auth.atxp.ai'],
       allowHttp: true,
-      onPaymentFailure: async ({ error }) => {
+      onPaymentFailure: async ({ error, payment, attemptedNetworks }) => {
+        if (payment?.currency !== 'USDC' || attemptedNetworks?.length !== 1 || attemptedNetworks[0] !== 'base') return;
         const preview = await previewBaseFunding(error, baseRpc, process.env.BITPONT_BASE_PREVIEW);
         if (preview) {
           console.log('Optional estimate for funding your own Base wallet. Bitpont may earn fees.', preview);
+          if (preview.readiness !== 'reported-executable') {
+            console.log('Execution is unconfirmed. Request a fresh quote and check availability before proceeding.');
+          }
           if (preview.minimumCoversShortfall) {
-            console.log('Recheck the minimum, recipient and fees. Confirm the new balance before retrying payment separately.');
+            console.log('Compare other accepted payment methods first. Verify the minimum, recipient, fees and gas before funding.');
+            console.log('Confirm the new balance before retrying payment separately.');
           } else {
             console.log('The quoted minimum falls short. Choose a different input or cancel. No payment was retried.');
           }

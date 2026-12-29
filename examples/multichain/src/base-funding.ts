@@ -60,7 +60,10 @@ export async function previewBaseFunding(
           to: usdc.address, amount, slippageBps: 50
         });
 
-    if (!record(quote) || !Array.isArray(quote.routes)) return;
+    if (!record(quote) || !Array.isArray(quote.routes) ||
+        ('available' in quote && quote.available !== true) ||
+        ('estimateOnly' in quote && quote.estimateOnly !== false) ||
+        ('executable' in quote && quote.executable !== true)) return;
     const pair = bridge ? quote.request : quote;
     if (!record(pair) || pair.amount !== amount || pair.slippageBps !== 50) return;
     if (bridge) {
@@ -68,9 +71,10 @@ export async function previewBaseFunding(
     } else if (pair.network !== 'base' || !token(pair.to, usdc) ||
         !token(pair.from, { chainId: usdc.chainId, address: native }, 18)) return;
 
-    // Preserve provider order. Do not treat the first estimate as a firm order.
+    // Keep provider order within each readiness level. A fee cannot establish availability.
+    let fallback;
     for (const route of quote.routes) {
-      if (!record(route)) continue;
+      if (!record(route) || ('available' in route && route.available !== true)) continue;
       // Only a hosted bridge quote with an explicit false flag and a positive
       // app fee can be reviewed without direct execution. Skip estimate-only routes.
       const feeBearingHostedRoute = bridge && route.executable === false &&
@@ -90,7 +94,9 @@ export async function previewBaseFunding(
           typeof route.provider !== 'string' || !/^[a-z0-9_-]{1,48}$/i.test(route.provider)) continue;
       const minimum = new BigNumber(min).shiftedBy(-6);
       const minimumCoversShortfall = minimum.gte(required.minus(available));
-      return {
+      const preview = {
+        readiness: route.executable === true ? 'reported-executable' :
+          route.executable === false ? 'indicative' : 'unconfirmed',
         provider: route.provider,
         source: new BigNumber(amount).shiftedBy(bridge ? -6 : -18).toFixed() + (bridge ? ' Arbitrum USDC' : ' Base ETH'),
         estimatedUSDC: new BigNumber(out).shiftedBy(-6).toFixed(),
@@ -101,8 +107,13 @@ export async function previewBaseFunding(
         review: minimumCoversShortfall
           ? origin + (bridge ? '/bridge/arbitrum/usdc/base/usdc/#bridgeTicket' : '/swap/base/eth/usdc/#swap-workspace')
           : undefined
-      };
+      } as const;
+      if (route.executable === true) return preview;
+      if (!fallback || (fallback.readiness === 'indicative' && preview.readiness === 'unconfirmed')) {
+        fallback = preview;
+      }
     }
+    return fallback;
   } catch {
     // Network and parsing errors are optional preview failures.
     return;
