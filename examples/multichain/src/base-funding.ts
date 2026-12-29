@@ -71,6 +71,9 @@ export async function previewBaseFunding(
     // Preserve provider order. Do not treat the first estimate as a firm order.
     for (const route of quote.routes) {
       if (!record(route)) continue;
+      // Some providers can only estimate. A minimum alone cannot qualify those routes for funding.
+      if (('estimateOnly' in route && route.estimateOnly !== false) ||
+          ('executable' in route && route.executable !== true)) continue;
       // Honor the earliest deadline. A route cannot outlive its enclosing quote.
       const primary = bridge ? route.expiresAt : quote.expiresAt;
       const secondary = bridge ? quote.expiresAt : route.expiresAt;

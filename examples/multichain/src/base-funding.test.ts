@@ -87,6 +87,23 @@ test('bridge preserves unknown fee and never returns transaction data', async ()
     ['amount', 'inputToken', 'outputToken', 'slippageBps']);
 });
 
+test('estimate-only and unavailable routes cannot supply a funding link or hide a usable route', async () => {
+  const first = bridge.routes[0];
+  const usable = { ...first, provider: 'available', executable: true, estimateOnly: false };
+  for (const flags of [{ estimateOnly: true }, { executable: false }, { executable: 'true' }, { estimateOnly: 0 }]) {
+    const skipped = { ...first, ...flags };
+    const unavailable = fixture({ ...bridge, routes: [skipped] });
+    assert.equal(await previewBaseFunding(error, rpc, bridgeChoice, unavailable.request), undefined);
+    const fallback = fixture({ ...bridge, routes: [skipped, usable] });
+    const preview = await previewBaseFunding(error, rpc, bridgeChoice, fallback.request);
+    assert.equal(preview?.provider, usable.provider);
+    assert.equal(preview?.review, 'https://www.bitpont.com/bridge/arbitrum/usdc/base/usdc/#bridgeTicket');
+    assert.equal(fallback.calls.length, 2);
+  }
+  const blocked = fixture({ ...swap, routes: [{ ...swap.routes[0], executable: false }] });
+  assert.equal(await previewBaseFunding(error, rpc, swapChoice, blocked.request), undefined);
+});
+
 test('checks the first valid minimum even when the estimate and a later route cover the gap', async () => {
   const below = { ...swap.routes[0], amountOut: '18000000', minOut: '16999999' };
   const exact = { ...below, provider: 'second', minOut: '17000000' };
