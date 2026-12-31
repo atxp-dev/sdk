@@ -123,6 +123,42 @@ The test will automatically detect and use your Polygon configuration if present
 - Verify the chain ID is 137
 - Check that USDC transfers use the correct contract address
 
+## Optional Base funding preview
+
+The Base example can show a read-only Bitpont quote when the payer's confirmed USDC
+balance is below the requested payment. Leave `BITPONT_BASE_PREVIEW` unset to make
+no additional requests. Choose one source and an independent amount in base units.
+
+| Example setting | Input |
+| --- | --- |
+| `BITPONT_BASE_PREVIEW=base-eth:20000000000000000` | Swap 0.02 ETH on Base |
+| `BITPONT_BASE_PREVIEW=arbitrum-usdc:100000000` | Bridge 100 USDC from Arbitrum One |
+| `BITPONT_BASE_PREVIEW=bnb-usdc:100000000000000000000` | Bridge 100 Binance-Peg USDC from BNB Smart Chain (18 decimals). Keep BNB for gas. |
+
+Only a failed USDC payment attempted solely on Base can trigger the preview.
+The callback has no balances for other networks. Check whether another
+accepted payment method is already funded before considering a swap or bridge.
+The callback checks the existing RPC for Base mainnet before sending
+the selected pair, input amount and slippage to Bitpont. It never forwards
+the wallet, payment request, RPC URL or secret. Bitpont may earn fees.
+The earlier of the quote and route deadlines applies. A null app fee means unknown.
+The example compares the quoted minimum with the USDC shortfall locally.
+If the payer needs 20 USDC and holds 3, a minimum below 17 hides the review
+link even if the estimate is higher.
+
+The preview preserves provider order within each readiness level. A route
+reported as executable takes priority over an unconfirmed route (no execution
+flag), then an indicative bridge (execution flag false and positive app fee).
+The fee does not establish availability. Unavailable and estimate-only routes
+are excluded. The link opens a fresh quote. Check execution availability,
+the recipient, minimum, fees and gas again.
+Confirm the funds arrived before retrying payment separately.
+
+The preview cannot sign, submit a trade or retry payment. The existing
+test client itself **can spend real funds**. To test the preview alone after
+building the workspace and installing example dependencies, run
+`node --import tsx --test src/base-funding.test.ts` here. It uses mock responses.
+
 ## Troubleshooting
 
 - **"Insufficient funds"**: Ensure your wallets have USDC on the respective chains
