@@ -133,6 +133,7 @@ no additional requests. Choose one source and an independent amount in base unit
 | --- | --- |
 | `BITPONT_BASE_PREVIEW=base-eth:20000000000000000` | Swap 0.02 ETH on Base |
 | `BITPONT_BASE_PREVIEW=arbitrum-usdc:100000000` | Bridge 100 USDC from Arbitrum One |
+| `BITPONT_BASE_PREVIEW=bnb-usdc:100000000000000000000` | Bridge 100 Binance-Peg USDC from BNB Smart Chain (18 decimals). Keep BNB for gas. |
 
 Only a failed USDC payment attempted solely on Base can trigger the preview.
 The callback has no balances for other networks. Check whether another

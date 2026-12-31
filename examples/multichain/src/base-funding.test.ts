@@ -249,3 +249,14 @@ test('timeouts and HTTP failures cannot replace the original payment error', asy
   assert.equal(await previewBaseFunding(error, rpc, swapChoice, async () => { throw new Error('timeout'); }), undefined);
   assert.equal(await previewBaseFunding(error, rpc, swapChoice, async () => new Response(null, { status: 429 })), undefined);
 });
+
+test('Binance-Peg USDC uses 18 decimals and still targets six-decimal Base USDC', async () => {
+  const amount = '25000000000000000000';
+  const inputToken = { chainId: 'evm:56', address: '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d', decimals: 18 };
+  const data = { ...bridge, request: { ...bridge.request, inputToken, amount } };
+  const preview = await previewBaseFunding(error, rpc, 'bnb-usdc:' + amount, fixture(data).request);
+  assert.equal(preview?.source, '25 Binance-Peg USDC on BNB Smart Chain');
+  assert.equal(preview?.review, 'https://www.bitpont.com/bridge/evm-56/usdc/base/usdc/#bridgeTicket');
+  inputToken.decimals = 6;
+  assert.equal(await previewBaseFunding(error, rpc, 'bnb-usdc:' + amount, fixture(data).request), undefined);
+});

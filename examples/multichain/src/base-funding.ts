@@ -2,6 +2,7 @@ import { BigNumber } from 'bignumber.js';
 
 const usdc = { chainId: 'evm:8453', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' };
 const arbitrum = { chainId: 'evm:42161', address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' };
+const bnb = { chainId: 'evm:56', address: '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d' };
 const native = '0x0000000000000000000000000000000000000000';
 const origin = 'https://www.bitpont.com';
 
@@ -35,9 +36,11 @@ export async function previewBaseFunding(
     if (!BigNumber.isBigNumber(required) || !BigNumber.isBigNumber(available) ||
         !required.isFinite() || !available.isFinite() || available.lt(0) || !required.gt(available)) return;
 
-    const match = /^(base-eth|arbitrum-usdc):([1-9]\d{0,77})$/.exec(choice);
+    const match = /^(base-eth|arbitrum-usdc|bnb-usdc):([1-9]\d{0,77})$/.exec(choice);
     if (!match || !positiveUnits(match[2])) return;
-    const bridge = match[1] === 'arbitrum-usdc';
+    const bridge = match[1] !== 'base-eth';
+    const fromBnb = match[1] === 'bnb-usdc';
+    const inputToken = fromBnb ? bnb : arbitrum;
     const amount = match[2];
     const signal = AbortSignal.timeout(6000);
     async function post(url: string, body: object): Promise<unknown> {
@@ -53,7 +56,7 @@ export async function previewBaseFunding(
 
     const quote = bridge
       ? await post(origin + '/api/bridge/quote', {
-          inputToken: arbitrum, outputToken: usdc, amount, slippageBps: 50
+          inputToken, outputToken: usdc, amount, slippageBps: 50
         })
       : await post(origin + '/api/evm-swap/quote', {
           network: 'base', from: '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
@@ -67,7 +70,7 @@ export async function previewBaseFunding(
     const pair = bridge ? quote.request : quote;
     if (!record(pair) || pair.amount !== amount || pair.slippageBps !== 50) return;
     if (bridge) {
-      if (!token(pair.inputToken, arbitrum) || !token(pair.outputToken, usdc)) return;
+      if (!token(pair.inputToken, inputToken, fromBnb ? 18 : 6) || !token(pair.outputToken, usdc)) return;
     } else if (pair.network !== 'base' || !token(pair.to, usdc) ||
         !token(pair.from, { chainId: usdc.chainId, address: native }, 18)) return;
 
@@ -98,14 +101,15 @@ export async function previewBaseFunding(
         readiness: route.executable === true ? 'reported-executable' :
           route.executable === false ? 'indicative' : 'unconfirmed',
         provider: route.provider,
-        source: new BigNumber(amount).shiftedBy(bridge ? -6 : -18).toFixed() + (bridge ? ' Arbitrum USDC' : ' Base ETH'),
+        source: new BigNumber(amount).shiftedBy(bridge && !fromBnb ? -6 : -18).toFixed() +
+          (fromBnb ? ' Binance-Peg USDC on BNB Smart Chain' : bridge ? ' Arbitrum USDC' : ' Base ETH'),
         estimatedUSDC: new BigNumber(out).shiftedBy(-6).toFixed(),
         quotedMinimumUSDC: minimum.toFixed(),
         minimumCoversShortfall,
         appFeeBps: typeof fee === 'number' && Number.isInteger(fee) && fee >= 0 && fee <= 10000 ? fee : null,
         expiresAt: new Date(expires).toISOString(),
         review: minimumCoversShortfall
-          ? origin + (bridge ? '/bridge/arbitrum/usdc/base/usdc/#bridgeTicket' : '/swap/base/eth/usdc/#swap-workspace')
+          ? origin + (bridge ? `/bridge/${fromBnb ? 'evm-56' : 'arbitrum'}/usdc/base/usdc/#bridgeTicket` : '/swap/base/eth/usdc/#swap-workspace')
           : undefined
       } as const;
       if (route.executable === true) return preview;
